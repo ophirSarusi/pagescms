@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Pages CMS mobile drag test</title>
+  <style>
+    :root { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #18181b; background: #f4f4f5; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 160vh; }
+    main { width: min(100%, 720px); margin: 0 auto; padding: 18px 14px 100px; }
+    h1 { margin: 0 0 8px; font-size: 1.45rem; }
+    h2 { margin: 0 0 10px; font-size: 1.1rem; }
+    p { line-height: 1.45; }
+    .card { margin: 16px 0; padding: 14px; border: 1px solid #d4d4d8; border-radius: 12px; background: white; box-shadow: 0 1px 2px rgb(0 0 0 / 0.05); }
+    .status { padding: 10px; border-radius: 8px; background: #f4f4f5; font-size: 0.9rem; overflow-wrap: anywhere; }
+    .toggle { display: flex; align-items: center; gap: 10px; font-weight: 650; }
+    .toggle input { width: 20px; height: 20px; }
+    .row { display: flex; align-items: stretch; gap: 8px; min-height: 54px; margin: 8px 0; border: 1px solid #d4d4d8; border-radius: 10px; background: #fafafa; }
+    .handle { width: 46px; border: 0; border-right: 1px solid #e4e4e7; border-radius: 10px 0 0 10px; background: #f4f4f5; font-size: 1.35rem; cursor: move; }
+    .label { display: flex; align-items: center; flex: 1; padding: 10px 8px; font-weight: 600; }
+    .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    .thumb { position: relative; display: grid; place-items: center; aspect-ratio: 1; border: 2px solid #d4d4d8; border-radius: 12px; background: linear-gradient(145deg, #f4f4f5, #d4d4d8); font-size: 1.4rem; font-weight: 750; cursor: move; user-select: none; }
+    .dragging { opacity: 0.45; z-index: 20; }
+    .order { margin-top: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85rem; }
+    .spacer { height: 220px; display: grid; place-items: center; color: #71717a; border: 1px dashed #a1a1aa; border-radius: 12px; }
+
+    /* This is the exact behavior added by the proposed Pages CMS fix. */
+    .cursor-move { touch-action: none; }
+
+    /* Allows an A/B comparison with the original behavior. */
+    .fix-off .cursor-move { touch-action: auto; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Pages CMS mobile drag test</h1>
+    <p>This page uses the same React and dnd-kit versions as Pages CMS. Test it in Firefox on Android.</p>
+
+    <div class="card">
+      <label class="toggle">
+        <input id="fix-toggle" type="checkbox" checked />
+        Mobile touch fix enabled
+      </label>
+      <p>With the fix enabled, dragging from a handle or thumbnail should reorder it instead of scrolling the page. You should still be able to scroll normally by swiping elsewhere.</p>
+      <div id="runtime" class="status"></div>
+    </div>
+
+    <div id="root"></div>
+
+    <div class="spacer">Swipe here to confirm normal page scrolling still works</div>
+  </main>
+
+  <script type="module">
+    import React, { useState } from "https://esm.sh/react@19.2.4";
+    import { createRoot } from "https://esm.sh/react-dom@19.2.4/client";
+    import {
+      DndContext,
+      KeyboardSensor,
+      PointerSensor,
+      closestCenter,
+      useSensor,
+      useSensors,
+    } from "https://esm.sh/@dnd-kit/core@6.3.1?deps=react@19.2.4,react-dom@19.2.4";
+    import {
+      SortableContext,
+      arrayMove,
+      rectSortingStrategy,
+      sortableKeyboardCoordinates,
+      useSortable,
+      verticalListSortingStrategy,
+    } from "https://esm.sh/@dnd-kit/sortable@8.0.0?deps=react@19.2.4,react-dom@19.2.4,@dnd-kit/core@6.3.1";
+    import { CSS } from "https://esm.sh/@dnd-kit/utilities";
+
+    const h = React.createElement;
+
+    document.getElementById("runtime").textContent = `${navigator.userAgent}\nComputed touch-action will be shown after the page loads.`;
+    const toggle = document.getElementById("fix-toggle");
+    toggle.addEventListener("change", () => {
+      document.body.classList.toggle("fix-off", !toggle.checked);
+      updateStatus();
+    });
+
+    function updateStatus() {
+      const target = document.querySelector(".cursor-move");
+      const touchAction = target ? getComputedStyle(target).touchAction : "not available";
+      document.getElementById("runtime").textContent = `${navigator.userAgent}\nComputed touch-action: ${touchAction}`;
+    }
+
+    function SortableRow({ id }) {
+      const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
+      return h(
+        "div",
+        {
+          ref: setNodeRef,
+          className: `row${isDragging ? " dragging" : ""}`,
+          style: { transform: CSS.Translate.toString(transform), transition },
+        },
+        h(
+          "button",
+          {
+            type: "button",
+            className: "handle cursor-move",
+            "aria-label": `Drag ${id}`,
+            ...attributes,
+            ...listeners,
+          },
+          "⋮⋮",
+        ),
+        h("div", { className: "label" }, id),
+      );
+    }
+
+    function ListTest() {
+      const [items, setItems] = useState(["Item A", "Item B", "Item C", "Item D", "Item E", "Item F"]);
+      const sensors = useSensors(
+        useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+        useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+      );
+      function onDragEnd({ active, over }) {
+        if (!over || active.id === over.id) return;
+        setItems((current) => arrayMove(current, current.indexOf(active.id), current.indexOf(over.id)));
+      }
+      return h(
+        "section",
+        { className: "card" },
+        h("h2", null, "1. List-item ordering"),
+        h("p", null, "Drag using only the ⋮⋮ handle. Moving your finger vertically should move the row, not the page."),
+        h(
+          DndContext,
+          { sensors, collisionDetection: closestCenter, onDragEnd },
+          h(
+            SortableContext,
+            { items, strategy: verticalListSortingStrategy },
+            items.map((id) => h(SortableRow, { key: id, id })),
+          ),
+        ),
+        h("div", { className: "order" }, `Order: ${items.join(" → ")}`),
+      );
+    }
+
+    function SortableThumb({ id }) {
+      const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
+      return h(
+        "div",
+        {
+          ref: setNodeRef,
+          className: `thumb cursor-move${isDragging ? " dragging" : ""}`,
+          style: { transform: CSS.Transform.toString(transform), transition },
+          ...attributes,
+          ...listeners,
+        },
+        id,
+      );
+    }
+
+    function ImageTest() {
+      const [items, setItems] = useState(["1", "2", "3", "4", "5", "6"]);
+      const sensors = useSensors(
+        useSensor(PointerSensor),
+        useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+      );
+      function onDragEnd({ active, over }) {
+        if (!over || active.id === over.id) return;
+        setItems((current) => arrayMove(current, current.indexOf(active.id), current.indexOf(over.id)));
+      }
+      return h(
+        "section",
+        { className: "card" },
+        h("h2", null, "2. Image ordering"),
+        h("p", null, "Press and drag a numbered thumbnail across the grid. The page should not scroll while your finger remains on the thumbnail."),
+        h(
+          DndContext,
+          { sensors, collisionDetection: closestCenter, onDragEnd },
+          h(
+            SortableContext,
+            { items, strategy: rectSortingStrategy },
+            h("div", { className: "grid" }, items.map((id) => h(SortableThumb, { key: id, id }))),
+          ),
+        ),
+        h("div", { className: "order" }, `Order: ${items.join(" → ")}`),
+      );
+    }
+
+    function App() {
+      return h(React.Fragment, null, h(ListTest), h(ImageTest));
+    }
+
+    createRoot(document.getElementById("root")).render(h(App));
+    setTimeout(updateStatus, 300);
+  </script>
+</body>
+</html>
